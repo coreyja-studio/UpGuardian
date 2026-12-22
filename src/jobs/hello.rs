@@ -1,3 +1,5 @@
+//! Heartbeat job that only logs, useful to confirm the cron worker is alive.
+
 use cja::jobs::Job;
 use serde::{Deserialize, Serialize};
 

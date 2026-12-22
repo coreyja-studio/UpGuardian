@@ -1,3 +1,5 @@
+//! Login via the coreyja.com identity provider, plus logout.
+
 use axum::{
     extract::{Query, State},
     response::{IntoResponse, Redirect},

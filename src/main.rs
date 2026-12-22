@@ -1,3 +1,6 @@
+//! UpGuardian: an uptime monitor. Runs the HTTP server, the job worker and the cron
+//! worker concurrently in one process.
+
 use std::{net::SocketAddr, time::Duration};
 
 use cja::jobs::{worker::job_worker, JobWorkerConfig};

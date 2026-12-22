@@ -1,3 +1,5 @@
+//! Cookie-backed sessions stored in the `Sessions` table.
+
 use std::convert::Infallible;
 
 use axum::{
@@ -37,6 +39,7 @@ impl From<sqlx::Error> for SessionRedirect {
 }
 
 impl DBSession {
+    /// Inserts a new session for `user_id` and sets the private `session_id` cookie.
     pub async fn create(
         user_id: Uuid,
         app_state: &AppState,

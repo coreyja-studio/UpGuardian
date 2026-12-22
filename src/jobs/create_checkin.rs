@@ -1,3 +1,5 @@
+//! Uptime checkin jobs: fetching a page and recording the result.
+
 use cja::{app_state::AppState as _, jobs::Job};
 use serde::{Deserialize, Serialize};
 

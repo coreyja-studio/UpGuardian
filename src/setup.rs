@@ -1,3 +1,5 @@
+//! Process startup helpers: tracing and the Postgres pool (including migrations).
+
 use miette::{IntoDiagnostic, Result};
 use sqlx::{postgres::PgPoolOptions, PgPool};
 
