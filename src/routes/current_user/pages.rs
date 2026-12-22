@@ -1,3 +1,5 @@
+//! Page CRUD and per-page checkin tables and response-time graphs.
+
 use std::{fmt::Display, time::Duration};
 
 use axum::{
@@ -318,6 +320,7 @@ impl Render for CheckinTable {
     }
 }
 
+/// One recorded uptime check of a page (a row in `Checkins`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Checkin {
     pub checkin_id: Uuid,
@@ -588,6 +591,11 @@ where
     calculate_percentile(range.start, range.end, item)
 }
 
+/// Position of `item` within `[range_start, range_end]` as a fraction in `0.0..=1.0`.
+///
+/// # Panics
+///
+/// Panics if `item` is outside the range.
 fn calculate_percentile<T, SubOut>(range_start: T, range_end: T, item: T) -> f64
 where
     T: PartialOrd + std::ops::Sub<Output = SubOut> + Copy + Display,
@@ -699,6 +707,7 @@ impl Render for SimpleCheckinGraph {
     }
 }
 
+/// Splits a vector of triples into three vectors, preserving order.
 fn transpose<X, Y, Z>(vec: Vec<(X, Y, Z)>) -> (Vec<X>, Vec<Y>, Vec<Z>)
 where
     X: Clone,
@@ -845,5 +854,76 @@ impl Render for SampledCheckinGraph {
             })
           }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn percentile_is_between_zero_and_one(
+            start in -1_000_000_000i64..1_000_000_000,
+            len in 1i64..1_000_000_000,
+            offset_frac in 0.0f64..=1.0,
+        ) {
+            let end = start + len;
+            let item = start + (len as f64 * offset_frac) as i64;
+            let p = calculate_range_percentile(&(start..end), item);
+            prop_assert!((0.0..=1.0).contains(&p), "{p}");
+        }
+
+        #[test]
+        fn percentile_endpoints_map_to_zero_and_one(
+            start in -1_000_000_000i64..1_000_000_000,
+            len in 1i64..1_000_000_000,
+        ) {
+            let end = start + len;
+            prop_assert_eq!(calculate_percentile(start, end, start), 0.0);
+            prop_assert_eq!(calculate_percentile(start, end, end), 1.0);
+        }
+
+        #[test]
+        fn percentile_is_monotonic(
+            start in 0i64..1_000_000,
+            len in 1i64..1_000_000,
+            a in 0.0f64..=1.0,
+            b in 0.0f64..=1.0,
+        ) {
+            let end = start + len;
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            let lo = start + (len as f64 * lo) as i64;
+            let hi = start + (len as f64 * hi) as i64;
+            prop_assert!(calculate_percentile(start, end, lo) <= calculate_percentile(start, end, hi));
+        }
+
+        #[test]
+        fn pg_interval_from_hours_preserves_total(hours in -100_000i32..100_000) {
+            let interval = PgInterval::from_hours(hours);
+            prop_assert_eq!(interval.months, 0);
+            let total_micros =
+                i64::from(interval.days) * 24 * 60 * 60 * 1_000_000 + interval.microseconds;
+            prop_assert_eq!(total_micros, i64::from(hours) * 60 * 60 * 1_000_000);
+        }
+
+        #[test]
+        fn transpose_round_trips_with_zip(v in prop::collection::vec((any::<i64>(), any::<u8>(), any::<bool>()), 0..64)) {
+            let (xs, ys, zs) = transpose(v.clone());
+            let rezipped: Vec<_> = xs
+                .into_iter()
+                .zip(ys)
+                .zip(zs)
+                .map(|((x, y), z)| (x, y, z))
+                .collect();
+            prop_assert_eq!(rezipped, v);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "Item is not within the range")]
+    fn percentile_panics_outside_range() {
+        calculate_percentile(0i64, 10, 11);
     }
 }

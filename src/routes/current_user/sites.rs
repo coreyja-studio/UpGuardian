@@ -1,3 +1,5 @@
+//! Site CRUD and the site overview stats (success rate, response time, trends).
+
 use std::fmt::Display;
 
 use axum::{
@@ -358,17 +360,20 @@ pub async fn refresh(
     .0
 }
 
+/// A trend badge comparing the current window to the previous one.
 pub struct Change {
     value: String,
     diff: Diff,
     emotion: Emotion,
 }
 
+/// Direction a stat moved relative to the previous window.
 pub enum Diff {
     Increase,
     Decrease,
 }
 
+/// Whether a [`Diff`] is good (green) or bad (red) news for the user.
 pub enum Emotion {
     Happy,
     Sad,
@@ -399,6 +404,7 @@ impl Emotion {
     }
 }
 
+/// Font Awesome icon style prefix.
 #[derive(Copy, Clone)]
 #[allow(dead_code)]
 pub enum IconStyle {
@@ -417,12 +423,14 @@ impl Display for IconStyle {
     }
 }
 
+/// Renders a Font Awesome `<i>` icon.
 pub fn icon(icon_class: &str, style: IconStyle) -> maud::Markup {
     html! {
       i class=(format!("{icon_class} {style}")) {}
     }
 }
 
+/// Renders one stat card, optionally with a trend badge.
 pub fn single_stat<S: std::fmt::Display>(
     title: &str,
     stat: S,
@@ -465,6 +473,11 @@ impl Render for Change {
     }
 }
 
+/// Converts a non-negative [`chrono::Duration`] into a Postgres interval.
+///
+/// # Panics
+///
+/// Panics if the duration is negative.
 pub fn chrono_to_pg_interval(duration: Duration) -> PgInterval {
     let std = duration.to_std().unwrap();
     std.try_into().unwrap()
@@ -530,6 +543,9 @@ async fn site_stats_overview(
     }
 }
 
+/// Compares the success rate of `new_checkins` (`succesful_percent`) with
+/// `old_checkins`. Returns `None` if either window is empty or the rate is unchanged.
+/// A higher success rate is reported as [`Diff::Increase`] / [`Emotion::Happy`].
 pub fn calculate_percentile_change(
     old_checkins: Vec<Checkin>,
     new_checkins: &[Checkin],
@@ -540,7 +556,8 @@ pub fn calculate_percentile_change(
     } else {
         let old_succesful_percent = success_percent_for_checkins(&old_checkins);
 
-        let succesful_percent_change = old_succesful_percent - succesful_percent;
+        // Positive means the success rate went up compared to the older window.
+        let succesful_percent_change = succesful_percent - old_succesful_percent;
         if succesful_percent_change.abs() < 0.00001 {
             None
         } else {
@@ -561,6 +578,9 @@ pub fn calculate_percentile_change(
     successful_percent_change
 }
 
+/// Compares `avg_response_time` (ms) with the average of `old_checkins`, as a
+/// percentage of the old average. Returns `None` if there is no old data or no change.
+/// Slower responses are reported as [`Diff::Increase`] / [`Emotion::Sad`].
 pub fn calculate_response_time_change(
     old_checkins: &[Checkin],
     avg_response_time: f64,
@@ -570,7 +590,8 @@ pub fn calculate_response_time_change(
     } else {
         let old_response_time = avg_response_time_for_checkins(old_checkins);
 
-        let response_time_change = old_response_time - avg_response_time;
+        // Positive means responses got slower compared to the older window.
+        let response_time_change = avg_response_time - old_response_time;
         let response_time_change = response_time_change / old_response_time * 100.0;
 
         let response_time_abs_change = response_time_change.abs();
@@ -596,6 +617,7 @@ pub fn calculate_response_time_change(
     response_time_change
 }
 
+/// Percentage (0-100) of checkins whose outcome is `success`. `NaN` for an empty slice.
 pub fn success_percent_for_checkins(checkins: &[Checkin]) -> f64 {
     let count_successful = checkins
         .iter()
@@ -605,6 +627,8 @@ pub fn success_percent_for_checkins(checkins: &[Checkin]) -> f64 {
     count_successful as f64 / checkins.len() as f64 * 100.0
 }
 
+/// Mean response time in milliseconds. Checkins without a duration count as zero
+/// towards the sum but still count towards the denominator. `NaN` for an empty slice.
 pub fn avg_response_time_for_checkins(checkins: &[Checkin]) -> f64 {
     let total_nanos = checkins
         .iter()
@@ -613,4 +637,109 @@ pub fn avg_response_time_for_checkins(checkins: &[Checkin]) -> f64 {
     let total_millis = total_nanos as f64 / 1_000_000.0;
 
     total_millis / checkins.len() as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn checkin(success: bool, duration_nanos: i64) -> Checkin {
+        Checkin {
+            checkin_id: Uuid::nil(),
+            page_id: Uuid::nil(),
+            outcome: if success { "success" } else { "failure" }.to_string(),
+            status_code: Some(if success { 200 } else { 500 }),
+            duration_nanos: Some(duration_nanos),
+            created_at: chrono::DateTime::UNIX_EPOCH,
+        }
+    }
+
+    /// `n_success` successful checkins followed by `n_fail` failed ones.
+    fn checkins_with(n_success: usize, n_fail: usize) -> Vec<Checkin> {
+        std::iter::repeat_with(|| checkin(true, 1_000_000))
+            .take(n_success)
+            .chain(std::iter::repeat_with(|| checkin(false, 1_000_000)).take(n_fail))
+            .collect()
+    }
+
+    proptest! {
+        #[test]
+        fn success_percent_is_ratio_of_successes(n_success in 0usize..50, n_fail in 0usize..50) {
+            prop_assume!(n_success + n_fail > 0);
+            let pct = success_percent_for_checkins(&checkins_with(n_success, n_fail));
+            let expected = n_success as f64 / (n_success + n_fail) as f64 * 100.0;
+            prop_assert!((0.0..=100.0).contains(&pct));
+            prop_assert!((pct - expected).abs() < 1e-9);
+        }
+
+        #[test]
+        fn avg_response_time_is_mean_in_millis(durations in prop::collection::vec(0i64..10_000_000_000, 1..50)) {
+            let checkins: Vec<_> = durations.iter().map(|d| checkin(true, *d)).collect();
+            let avg = avg_response_time_for_checkins(&checkins);
+            let min = *durations.iter().min().unwrap() as f64 / 1_000_000.0;
+            let max = *durations.iter().max().unwrap() as f64 / 1_000_000.0;
+            prop_assert!(avg >= min - 1e-6 && avg <= max + 1e-6);
+        }
+
+        /// A higher success rate than the previous window is an increase and is good news.
+        #[test]
+        fn success_rate_change_direction_matches_reality(
+            old in (0usize..20, 0usize..20),
+            new in (0usize..20, 0usize..20),
+        ) {
+            prop_assume!(old.0 + old.1 > 0 && new.0 + new.1 > 0);
+            let old_checkins = checkins_with(old.0, old.1);
+            let new_checkins = checkins_with(new.0, new.1);
+            let old_pct = success_percent_for_checkins(&old_checkins);
+            let new_pct = success_percent_for_checkins(&new_checkins);
+
+            let change = calculate_percentile_change(old_checkins, &new_checkins, new_pct);
+            match change {
+                None => prop_assert!((new_pct - old_pct).abs() < 0.00001),
+                Some(change) => {
+                    if new_pct > old_pct {
+                        prop_assert!(matches!(change.diff, Diff::Increase));
+                        prop_assert!(matches!(change.emotion, Emotion::Happy));
+                    } else {
+                        prop_assert!(matches!(change.diff, Diff::Decrease));
+                        prop_assert!(matches!(change.emotion, Emotion::Sad));
+                    }
+                    prop_assert_eq!(change.value, format!("{:.1}%", (new_pct - old_pct).abs()));
+                }
+            }
+        }
+
+        /// Slower responses than the previous window are an increase and are bad news.
+        #[test]
+        fn response_time_change_direction_matches_reality(
+            old_ms in 1i64..10_000,
+            new_ms in 1i64..10_000,
+        ) {
+            let old_checkins = vec![checkin(true, old_ms * 1_000_000)];
+            let new_avg = new_ms as f64;
+
+            let change = calculate_response_time_change(&old_checkins, new_avg);
+            match change {
+                None => prop_assert_eq!(old_ms, new_ms),
+                Some(change) => {
+                    if new_ms > old_ms {
+                        prop_assert!(matches!(change.diff, Diff::Increase));
+                        prop_assert!(matches!(change.emotion, Emotion::Sad));
+                    } else {
+                        prop_assert!(matches!(change.diff, Diff::Decrease));
+                        prop_assert!(matches!(change.emotion, Emotion::Happy));
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn chrono_to_pg_interval_preserves_microseconds(micros in 0i64..(400 * 24 * 60 * 60 * 1_000_000)) {
+            let interval = chrono_to_pg_interval(Duration::microseconds(micros));
+            prop_assert_eq!(interval.months, 0);
+            let total = i64::from(interval.days) * 24 * 60 * 60 * 1_000_000 + interval.microseconds;
+            prop_assert_eq!(total, micros);
+        }
+    }
 }
