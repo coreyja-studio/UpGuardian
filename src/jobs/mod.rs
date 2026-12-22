@@ -1,3 +1,5 @@
+//! Background jobs and the `cja` job registry that dispatches them by name.
+
 pub(crate) mod create_checkin;
 pub(crate) mod hello;
 

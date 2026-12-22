@@ -1,3 +1,5 @@
+//! Shared page layout (sidebar, header) and the [`IntoTemplate`] helper.
+
 use axum::{http::HeaderMap, response::IntoResponse};
 use cja::app_state::AppState as _;
 
@@ -7,6 +9,7 @@ use miette::IntoDiagnostic;
 
 use crate::app_state::AppState;
 
+/// A rendered page wrapped in the shared layout; implements [`IntoResponse`].
 pub struct Template {
     pub content: Markup,
     sites: Vec<SidebarSiteLink>,
@@ -283,6 +286,7 @@ impl Render for SidebarSiteLink {
     }
 }
 
+/// Wraps page content in the shared layout for the given session.
 #[async_trait::async_trait]
 pub trait IntoTemplate {
     async fn into_template(

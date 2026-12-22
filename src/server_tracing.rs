@@ -1,3 +1,5 @@
+//! `tower-http` trace hooks that attach HTTP request/response fields to spans.
+
 use axum::http::Request;
 use tower_http::trace::{MakeSpan, OnResponse};
 use tracing::Level;

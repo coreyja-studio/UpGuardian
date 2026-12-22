@@ -1,3 +1,5 @@
+//! HTTP routes. [`routes`] builds the full axum router.
+
 use axum::{
     extract::Path,
     response::{IntoResponse as _, Response},
@@ -42,6 +44,8 @@ async fn static_assets(Path(p): Path<String>) -> Response {
     (headers, entry.contents()).into_response()
 }
 
+/// Builds the application router. Test-only routes are merged in with the
+/// `e2e-testing` feature.
 pub fn routes() -> Router<AppState> {
     let router = Router::new()
         .route("/", get(home::show))

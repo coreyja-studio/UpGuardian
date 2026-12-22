@@ -1,3 +1,5 @@
+//! Recurring job schedule. Every registered job is enqueued once a minute.
+
 use std::time::Duration;
 
 use cja::cron::{CancellationToken, CronRegistry, Worker};

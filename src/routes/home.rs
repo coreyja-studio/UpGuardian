@@ -1,3 +1,5 @@
+//! Landing page.
+
 use crate::session::DBSession;
 use axum::extract::State;
 

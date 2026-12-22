@@ -1,3 +1,6 @@
+//! Test-only login and database reset routes, compiled only with the
+//! `e2e-testing` feature for the Playwright suite. Never enabled in production.
+
 use axum::{extract::State, response::IntoResponse, routing::post, Json, Router};
 use cja::app_state::AppState as _;
 use serde::Serialize;
